@@ -501,9 +501,12 @@ func (d *InferenceDriver) bindingCounts() map[string]int {
 	return counts
 }
 
-// HandleWriteCommands invokes one immediate inference cycle. The written
-// Trigger value may carry a prompt for LLM/VLM devices. Manager-device writes
-// replace the pipeline table; merged external health remains read-only.
+// HandleWriteCommands invokes one immediate cycle: one model inference cycle
+// for inference jobs, or one model-independent still capture for CaptureOnly
+// jobs. The written Trigger value may carry a prompt for LLM/VLM devices or an
+// optional JSON capture request (sensor_id, resolution, format, artifact_alias,
+// correlation). Manager-device writes replace the pipeline table; merged
+// external health remains read-only.
 func (d *InferenceDriver) HandleWriteCommands(deviceName string, _ map[string]models.ProtocolProperties, reqs []dsModels.CommandRequest, params []*dsModels.CommandValue) error {
 	if deviceName == ManagerDeviceName {
 		return d.handleManagerWrite(reqs, params)

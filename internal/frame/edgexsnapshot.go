@@ -67,26 +67,26 @@ func (s *edgexSnapshotSource) Open(ctx context.Context) (<-chan Frame, error) {
 func (s *edgexSnapshotSource) fetch(ctx context.Context) (Frame, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
 	if err != nil {
-		return Frame{}, err
+		return Frame{}, captureError(CaptureCodeSourceUnavailable, fmt.Errorf("build ONVIF snapshot request: %w", err))
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return Frame{}, err
+		return Frame{}, captureTransportError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Frame{}, fmt.Errorf("ONVIF snapshot command returned HTTP %d", resp.StatusCode)
+		return Frame{}, captureError(CaptureCodeSourceUnavailable, fmt.Errorf("ONVIF snapshot command returned HTTP %d", resp.StatusCode))
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxFrameBytes+1))
 	if err != nil {
-		return Frame{}, err
+		return Frame{}, captureTransportError(ctx, err)
 	}
 	if int64(len(b)) > maxFrameBytes {
-		return Frame{}, fmt.Errorf("ONVIF snapshot response exceeds %d bytes", maxFrameBytes)
+		return Frame{}, captureError(CaptureCodeOversizedFrame, fmt.Errorf("ONVIF snapshot response exceeds %d bytes", maxFrameBytes))
 	}
 	var payload edgexSnapshotResponse
 	if err := json.Unmarshal(b, &payload); err != nil {
-		return Frame{}, fmt.Errorf("decode ONVIF snapshot event: %w", err)
+		return Frame{}, captureError(CaptureCodeInvalidSnapshotEnvelope, fmt.Errorf("decode ONVIF snapshot event: %w", err))
 	}
 	for _, reading := range payload.Event.Readings {
 		if reading.ValueType != "Binary" || len(reading.BinaryValue) == 0 {
@@ -95,7 +95,7 @@ func (s *edgexSnapshotSource) fetch(ctx context.Context) (Frame, error) {
 		return jpegFrame(reading.BinaryValue)
 	}
 	if payload.Message != "" {
-		return Frame{}, fmt.Errorf("ONVIF snapshot command failed: %s", payload.Message)
+		return Frame{}, captureError(CaptureCodeSourceUnavailable, fmt.Errorf("ONVIF snapshot command failed: %s", payload.Message))
 	}
-	return Frame{}, fmt.Errorf("ONVIF snapshot event contains no binary JPEG reading")
+	return Frame{}, captureError(CaptureCodeInvalidSnapshotEnvelope, fmt.Errorf("ONVIF snapshot event contains no binary JPEG reading"))
 }

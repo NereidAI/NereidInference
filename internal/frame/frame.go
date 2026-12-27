@@ -272,16 +272,26 @@ type managedSource struct {
 	runDone chan struct{}
 }
 
-// Subscribe returns a fan-out subscription for the resolved source. The
-// first subscriber starts acquisition; releasing the last one stops it.
-func (m *Manager) Subscribe(parentCtx context.Context, ref ResolvedRef) (*Subscription, error) {
+// normalizeSourceRef validates the decode selector and applies the software
+// default shared by streaming subscriptions and one-shot capture.
+func normalizeSourceRef(ref ResolvedRef) (ResolvedRef, error) {
 	switch ref.DecodeAccel {
 	case "", DecodeAccelSoftware, DecodeAccelVAAPI:
 	default:
-		return nil, fmt.Errorf("unsupported DecodeAccel %q", ref.DecodeAccel)
+		return ResolvedRef{}, fmt.Errorf("unsupported DecodeAccel %q", ref.DecodeAccel)
 	}
 	if ref.DecodeAccel == "" {
 		ref.DecodeAccel = DecodeAccelSoftware
+	}
+	return ref, nil
+}
+
+// Subscribe returns a fan-out subscription for the resolved source. The
+// first subscriber starts acquisition; releasing the last one stops it.
+func (m *Manager) Subscribe(parentCtx context.Context, ref ResolvedRef) (*Subscription, error) {
+	ref, err := normalizeSourceRef(ref)
+	if err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	ms, ok := m.sources[ref.URL]

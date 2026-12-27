@@ -19,10 +19,18 @@ import (
 	"github.com/edgexfoundry/device-inference/internal/modelserver"
 )
 
+// DefaultCaptureTimeoutMs bounds one capture-only frame acquisition when
+// Inference.CaptureTimeoutMs is omitted or set to 0.
+const DefaultCaptureTimeoutMs = 10000
+
 // streamProfilePattern bounds ONVIF media ProfileTokens to the transport-safe
 // character set shared with TargetDevice (no spaces, quotes, punctuation that
 // could carry injection into command bodies).
 var streamProfilePattern = regexp.MustCompile(`^[A-Za-z0-9_.:,-]+$`)
+
+// sensorIDPattern bounds generic source/sensor identifiers placed in capture
+// metadata and passed by callers.
+var sensorIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}$`)
 
 // renderNodePattern accepts either a render-node basename or its fixed
 // /dev/dri path; cloud-supplied values must never be arbitrary paths.
@@ -86,6 +94,18 @@ type Config struct {
 	Endpoint     string
 	TargetDevice string
 
+	// CaptureOnly turns the job into a model-independent still-capture path:
+	// Trigger acquires one frame from the existing source and emits FrameJPEG
+	// plus CaptureMetadataJSON without catalog/model/backend/decoder resolution.
+	// It is mutually exclusive with PipelineID/ModelID/ModelVersion.
+	CaptureOnly bool
+	// SensorID is the optional generic source identifier carried in capture
+	// metadata. Empty falls back to SourceDevice and then the device name.
+	SensorID string
+	// CaptureTimeoutMs bounds one capture-only acquisition. Zero uses
+	// DefaultCaptureTimeoutMs.
+	CaptureTimeoutMs int
+
 	Trigger   string
 	FPS       float64
 	PeriodMs  int
@@ -112,48 +132,70 @@ type Config struct {
 
 // FromProperties parses and validates the Inference protocol properties.
 func FromProperties(props map[string]any) (Config, error) {
+	captureOnly := boolean(props, "CaptureOnly", false)
+	defaultTrigger := TriggerContinuous
+	if captureOnly {
+		// Still capture is commanded by default; explicit periodic/continuous
+		// triggers remain available for sampling use cases.
+		defaultTrigger = TriggerCommand
+	}
 	c := Config{
-		SourceKind:      str(props, "SourceKind", "onvif-camera"),
-		SourceDevice:    str(props, "SourceDevice", ""),
-		SourceURL:       str(props, "SourceURL", ""),
-		SecretName:      str(props, "SecretName", ""),
-		StreamProfile:   strings.TrimSpace(str(props, "StreamProfile", "")),
-		DecodeAccel:     strings.ToLower(strings.TrimSpace(str(props, "DecodeAccel", ""))),
-		VAAPIDevice:     strings.TrimSpace(str(props, "VAAPIDevice", "")),
-		PipelineID:      str(props, "PipelineId", ""),
-		ModelID:         str(props, "ModelID", ""),
-		ModelVersion:    str(props, "ModelVersion", ""),
-		ServableID:      str(props, "ServableID", ""),
-		Endpoint:        str(props, "Endpoint", ""),
-		TargetDevice:    str(props, "TargetDevice", "CPU"),
-		Trigger:         str(props, "Trigger", TriggerContinuous),
-		FPS:             num(props, "FPS", 5),
-		PeriodMs:        int(num(props, "PeriodMs", 1000)),
-		MaxIdleMs:       int(num(props, "MaxIdleMs", 0)),
-		ErrorThreshold:  int(num(props, "ErrorThreshold", 5)),
-		ConfThreshold:   num(props, "ConfThreshold", 0),
-		EmitFrame:       boolean(props, "EmitFrame", false),
-		AnnotatePreview: boolean(props, "AnnotatePreview", true),
-		PromptTemplate:  str(props, "PromptTemplate", ""),
-		SamplingJSON:    str(props, "Sampling", ""),
-		MaxInferMs:      int(num(props, "MaxInferMs", 0)),
-		FFmpegExtra:     str(props, "FFmpegExtra", ""),
-		PublishMode:     strings.ToLower(str(props, "PublishMode", PublishAll)),
-		PublishReadings: splitCSV(str(props, "PublishReadings", "")),
+		SourceKind:       str(props, "SourceKind", "onvif-camera"),
+		SourceDevice:     str(props, "SourceDevice", ""),
+		SourceURL:        str(props, "SourceURL", ""),
+		SecretName:       str(props, "SecretName", ""),
+		StreamProfile:    strings.TrimSpace(str(props, "StreamProfile", "")),
+		DecodeAccel:      strings.ToLower(strings.TrimSpace(str(props, "DecodeAccel", ""))),
+		VAAPIDevice:      strings.TrimSpace(str(props, "VAAPIDevice", "")),
+		PipelineID:       str(props, "PipelineId", ""),
+		ModelID:          str(props, "ModelID", ""),
+		ModelVersion:     str(props, "ModelVersion", ""),
+		ServableID:       str(props, "ServableID", ""),
+		Endpoint:         str(props, "Endpoint", ""),
+		TargetDevice:     str(props, "TargetDevice", "CPU"),
+		CaptureOnly:      captureOnly,
+		SensorID:         str(props, "SensorID", ""),
+		CaptureTimeoutMs: int(num(props, "CaptureTimeoutMs", DefaultCaptureTimeoutMs)),
+		Trigger:          str(props, "Trigger", defaultTrigger),
+		FPS:              num(props, "FPS", 5),
+		PeriodMs:         int(num(props, "PeriodMs", 1000)),
+		MaxIdleMs:        int(num(props, "MaxIdleMs", 0)),
+		ErrorThreshold:   int(num(props, "ErrorThreshold", 5)),
+		ConfThreshold:    num(props, "ConfThreshold", 0),
+		EmitFrame:        boolean(props, "EmitFrame", false),
+		AnnotatePreview:  boolean(props, "AnnotatePreview", true),
+		PromptTemplate:   str(props, "PromptTemplate", ""),
+		SamplingJSON:     str(props, "Sampling", ""),
+		MaxInferMs:       int(num(props, "MaxInferMs", 0)),
+		FFmpegExtra:      str(props, "FFmpegExtra", ""),
+		PublishMode:      strings.ToLower(str(props, "PublishMode", PublishAll)),
+		PublishReadings:  splitCSV(str(props, "PublishReadings", "")),
 	}
 	if c.ServableID != "" {
 		return c, fmt.Errorf("%s: Inference.ServableID external execution is not supported", ReasonConfigInvalid)
 	}
 	hasModelSelection := c.ModelID != "" || c.ModelVersion != ""
-	if c.PipelineID != "" && hasModelSelection {
+	if c.CaptureOnly {
+		if c.PipelineID != "" || hasModelSelection {
+			return c, fmt.Errorf("Inference.CaptureOnly is mutually exclusive with Inference.PipelineId/ModelID/ModelVersion")
+		}
+	} else if c.PipelineID != "" && hasModelSelection {
 		return c, fmt.Errorf("Inference.PipelineId is mutually exclusive with Inference.ModelID/ModelVersion")
-	}
-	if c.PipelineID == "" {
+	} else if c.PipelineID == "" {
 		if c.ModelID == "" {
 			return c, fmt.Errorf("exactly one inference selection is required: Inference.PipelineId or Inference.ModelID (with optional ModelVersion)")
 		}
 	} else if !model.IsSafeName(c.PipelineID) {
 		return c, fmt.Errorf("invalid Inference.PipelineId %q", c.PipelineID)
+	}
+	if c.SensorID != "" && !sensorIDPattern.MatchString(c.SensorID) {
+		return c, fmt.Errorf("invalid Inference.SensorID %q", c.SensorID)
+	}
+	if c.CaptureTimeoutMs == 0 {
+		c.CaptureTimeoutMs = DefaultCaptureTimeoutMs
+	}
+	if c.CaptureTimeoutMs < 1 || c.CaptureTimeoutMs > 10*60*1000 {
+		return c, fmt.Errorf("CaptureTimeoutMs must be in 1..600000")
 	}
 	targetDevice, err := modelserver.NormalizeTargetDevice(c.TargetDevice)
 	if err != nil {
@@ -172,6 +214,9 @@ func FromProperties(props map[string]any) (Config, error) {
 	}
 	if c.PipelineID != "" && c.SourceKind == "none" {
 		return c, fmt.Errorf("SourceKind=none is not valid with Inference.PipelineId; an image source is required")
+	}
+	if c.CaptureOnly && c.SourceKind == "none" {
+		return c, fmt.Errorf("SourceKind=none is not valid with Inference.CaptureOnly; an image source is required")
 	}
 	if c.SourceKind != "none" {
 		if (c.SourceKind == "onvif-camera" || c.SourceKind == "onvif-snapshot") && c.SourceDevice == "" {

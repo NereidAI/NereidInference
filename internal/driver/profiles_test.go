@@ -44,6 +44,12 @@ func TestInferenceResourceTypesAndAccess(t *testing.T) {
 			"InferLatencyMs":        {common.ValueTypeFloat64, "R"},
 			"Trigger":               {common.ValueTypeString, "W"},
 		},
+		"device.inference.capture.yaml": {
+			"FrameJPEG":           {common.ValueTypeBinary, "R"},
+			"CaptureMetadataJSON": {common.ValueTypeString, "R"},
+			"InferLatencyMs":      {common.ValueTypeFloat64, "R"},
+			"Trigger":             {common.ValueTypeString, "W"},
+		},
 	} {
 		t.Run(profileName, func(t *testing.T) {
 			b, err := os.ReadFile(filepath.Join("..", "..", "cmd", "res", "profiles", profileName))
@@ -102,8 +108,8 @@ func TestProvidedProfilesParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 13 {
-		t.Fatalf("expected 12 job profiles plus 1 manager profile, got %d: %v", len(files), files)
+	if len(files) != 14 {
+		t.Fatalf("expected 13 job profiles plus 1 manager profile, got %d: %v", len(files), files)
 	}
 	for _, path := range files {
 		b, err := os.ReadFile(path)
