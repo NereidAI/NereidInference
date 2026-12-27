@@ -91,6 +91,7 @@ type Job struct {
 }
 
 type invokeReq struct {
+	ctx    context.Context
 	prompt string
 	resp   chan invokeResp
 }
@@ -134,18 +135,43 @@ func (j *Job) Stop() {
 
 // Invoke performs one on-demand cycle (event/command triggers and LLM jobs).
 func (j *Job) Invoke(ctx context.Context, prompt string) ([]decode.Reading, error) {
-	req := invokeReq{prompt: prompt, resp: make(chan invokeResp, 1)}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req := invokeReq{ctx: ctx, prompt: prompt, resp: make(chan invokeResp, 1)}
 	select {
 	case j.invoke <- req:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, j.invokeCancelError(ctx.Err())
 	}
 	select {
 	case r := <-req.resp:
 		return r.readings, r.err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		// Prefer a capture result that raced with cancellation so callers see
+		// the structured capture error (or a completed image) deterministically.
+		select {
+		case r := <-req.resp:
+			return r.readings, r.err
+		default:
+		}
+		return nil, j.invokeCancelError(ctx.Err())
 	}
+}
+
+// invokeCancelError preserves existing inference behavior while giving
+// capture-only jobs the same stable cancellation/timeout codes returned by
+// captureOnce.
+func (j *Job) invokeCancelError(err error) error {
+	if j.cfg.CaptureOnly {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			return captureErr(frame.CaptureCodeTimeout, err)
+		case errors.Is(err, context.Canceled):
+			return captureErr(frame.CaptureCodeCanceled, err)
+		}
+	}
+	return err
 }
 
 // StatsSnapshot exposes scalar state resources.
@@ -161,6 +187,10 @@ func (j *Job) LastValue(name string) (any, bool) {
 
 func (j *Job) run() {
 	defer j.wg.Done()
+	if j.cfg.CaptureOnly {
+		j.runCapture()
+		return
+	}
 	if j.cfg.PipelineID != "" {
 		j.runPipeline()
 		return
@@ -449,11 +479,20 @@ func (j *Job) endpointFor(m *model.Manifest) string {
 }
 
 func (j *Job) resolveRef() (frame.ResolvedRef, error) {
+	return j.resolveRefContext(j.ctx)
+}
+
+// resolveRefContext resolves one source reference under the caller context
+// so federated lookups and capture-only timeouts honor cancellation.
+func (j *Job) resolveRefContext(ctx context.Context) (frame.ResolvedRef, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if j.cfg.SourceKind == "onvif-camera" {
 		if j.deps.Federation == nil {
 			return frame.ResolvedRef{}, fmt.Errorf("onvif federation is not configured")
 		}
-		ref, err := j.deps.Federation.Resolve(j.ctx, j.cfg.SourceDevice, j.cfg.SecretName, j.cfg.StreamProfile)
+		ref, err := j.deps.Federation.Resolve(ctx, j.cfg.SourceDevice, j.cfg.SecretName, j.cfg.StreamProfile)
 		if err != nil {
 			return frame.ResolvedRef{}, err
 		}
@@ -577,7 +616,7 @@ func (j *Job) cycle(backend infer.Backend, dec decode.Decoder, entry *modelcatal
 	}
 	if j.cfg.EmitFrame && previewFrame != nil {
 		if b, err := publish.EncodeJPEG(previewFrame, j.cfg.AnnotatePreview); err == nil {
-			readings = append(readings, decode.Reading{Name: "FrameJPEG", Type: "binary", Value: b})
+			readings = append(readings, decode.Reading{Name: FrameJPEGReading, Type: "binary", Value: b})
 		}
 	}
 	j.stats.RecordSuccess(latency)

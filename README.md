@@ -179,6 +179,30 @@ protocols:
     FPS: "5"
 ```
 
+### Model-independent still capture
+
+For a capture-only camera or snapshot endpoint without any model, use profile
+`nereid-inference-capture` and set `CaptureOnly: "true"`:
+
+```yaml
+protocols:
+  Inference:
+    CaptureOnly: "true"
+    SourceKind: jpeg              # jpeg | onvif-snapshot | rtsp | rtsp-udp | onvif-camera | mpjpeg
+    SourceURL: "http://camera-host/snapshot.jpg"
+    CaptureTimeoutMs: "10000"     # optional; default 10000, allowed 1..600000
+    SensorID: camera-01           # optional metadata identifier
+    Trigger: command
+```
+
+A `Trigger` write accepts an empty/plain value or an optional JSON payload
+(`sensor_id`, `resolution`, `format: jpeg`, `artifact_alias`, `correlation`)
+and emits one binary `FrameJPEG` plus bounded `CaptureMetadataJSON` (content
+type, size, SHA-256, timestamp, identifiers, alias and correlation). The model
+catalog, decoder, backend, and model-server lease are not touched. See
+[model-independent still capture](docs/2026-12-27-capture-only.md) for payload
+rules, error codes, publish filtering and cross-repository handoffs.
+
 For the minimal YuNet → five-point alignment → SFace chain, use profile
 `nereid-inference-pipeline` and replace `ModelID`/`ModelVersion` with the exact
 property `PipelineId: face-recognition-v1`. The registry starts empty: that

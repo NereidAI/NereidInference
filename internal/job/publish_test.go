@@ -165,6 +165,49 @@ func TestPublishPolicyDoesNotFilterCachedReadings(t *testing.T) {
 	}
 }
 
+func TestFilterForPublishCaptureOnlyModes(t *testing.T) {
+	readings := []decode.Reading{
+		{Name: FrameJPEGReading, Type: "binary", Value: []byte{0xFF, 0xD8, 0xFF, 0xD9}},
+		{Name: CaptureMetadataReading, Type: "string", Value: `{"content_type":"image/jpeg"}`},
+		{Name: "InferLatencyMs", Type: "float64", Value: 1.5},
+	}
+	// FrameJPEG counts as business content for capture-only jobs, but remains
+	// housekeeping for inference jobs.
+	j := &Job{cfg: Config{CaptureOnly: true, PublishMode: PublishAll}}
+	if got := j.filterForPublish(readings); len(got) != 3 {
+		t.Fatalf("all capture mode must keep every reading, got %v", got)
+	}
+	j.cfg.PublishMode = PublishNonEmpty
+	if got := j.filterForPublish(readings); len(got) != 3 {
+		t.Fatalf("nonempty capture mode must publish the captured frame, got %v", got)
+	}
+	frameOnly := []decode.Reading{
+		{Name: FrameJPEGReading, Type: "binary", Value: []byte{0xFF, 0xD8}},
+		{Name: "InferLatencyMs", Type: "float64", Value: 1.5},
+	}
+	if got := j.filterForPublish(frameOnly); len(got) != 2 {
+		t.Fatalf("nonempty capture mode must treat non-empty FrameJPEG as content, got %v", got)
+	}
+	j.cfg.PublishMode = PublishNone
+	if got := j.filterForPublish(readings); got != nil {
+		t.Fatalf("none capture mode must suppress emission, got %v", got)
+	}
+	j.cfg.PublishMode = PublishAll
+	j.cfg.PublishReadings = []string{FrameJPEGReading, CaptureMetadataReading}
+	if got := j.filterForPublish(readings); len(got) != 2 {
+		t.Fatalf("capture whitelist must keep FrameJPEG and CaptureMetadataJSON, got %v", got)
+	}
+	j.cfg.PublishReadings = []string{CaptureMetadataReading}
+	if got := j.filterForPublish(readings); len(got) != 1 || got[0].Name != CaptureMetadataReading {
+		t.Fatalf("capture whitelist must keep only listed readings, got %v", got)
+	}
+
+	inference := &Job{cfg: Config{PublishMode: PublishNonEmpty}}
+	if got := inference.filterForPublish(frameOnly); len(got) != 0 {
+		t.Fatalf("inference nonempty mode must still treat FrameJPEG as housekeeping, got %v", got)
+	}
+}
+
 func TestFilterForPublishWhitelist(t *testing.T) {
 	readings := []decode.Reading{
 		{Name: "DetectionCount", Type: "int32", Value: int32(1)},

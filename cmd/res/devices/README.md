@@ -30,6 +30,35 @@ deviceList:
         PeriodMs: "5000"
 ```
 
+For model-independent still capture, use profile `nereid-inference-capture`
+and omit all model fields:
+
+```yaml
+deviceList:
+  - name: example-capture-01
+    profileName: nereid-inference-capture
+    description: Example capture-only job (development only)
+    labels:
+      - nereid
+      - inference
+      - capture
+    protocols:
+      Inference:
+        CaptureOnly: "true"
+        SourceKind: jpeg
+        SourceURL: "http://camera-host/snapshot.jpg"
+        SensorID: camera-01
+        CaptureTimeoutMs: "10000"
+        Trigger: command
+        PublishMode: all
+```
+
+The same `Trigger` write can carry JSON with `sensor_id`, `resolution`
+(source-native `WIDTHxHEIGHT`), `format: jpeg`, `artifact_alias`, and
+`correlation`. Each successful write emits binary `FrameJPEG` and
+`CaptureMetadataJSON`; if `PublishReadings` is used, include both names. See
+[the capture guide](../../../docs/2026-12-27-capture-only.md).
+
 A camera registered with `device-onvif-camera` can also use that service's
 authenticated `Snapshot` command without copying camera credentials into this
 service:

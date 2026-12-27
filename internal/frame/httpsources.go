@@ -150,22 +150,22 @@ func (s *jpegSource) Open(ctx context.Context) (<-chan Frame, error) {
 func (s *jpegSource) fetch(ctx context.Context) (Frame, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
 	if err != nil {
-		return Frame{}, err
+		return Frame{}, captureError(CaptureCodeSourceUnavailable, fmt.Errorf("build JPEG request: %w", err))
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return Frame{}, err
+		return Frame{}, captureTransportError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Frame{}, fmt.Errorf("jpeg source returned HTTP %d", resp.StatusCode)
+		return Frame{}, captureError(CaptureCodeSourceUnavailable, fmt.Errorf("jpeg source returned HTTP %d", resp.StatusCode))
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxFrameBytes+1))
 	if err != nil {
-		return Frame{}, err
+		return Frame{}, captureTransportError(ctx, err)
 	}
 	if int64(len(b)) > maxFrameBytes {
-		return Frame{}, fmt.Errorf("jpeg source response exceeds %d bytes", maxFrameBytes)
+		return Frame{}, captureError(CaptureCodeOversizedFrame, fmt.Errorf("jpeg source response exceeds %d bytes", maxFrameBytes))
 	}
 	return jpegFrame(b)
 }
@@ -173,10 +173,10 @@ func (s *jpegSource) fetch(ctx context.Context) (Frame, error) {
 func jpegFrame(b []byte) (Frame, error) {
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(b))
 	if err != nil {
-		return Frame{}, err
+		return Frame{}, captureError(CaptureCodeNonImage, fmt.Errorf("invalid JPEG image: %w", err))
 	}
 	if err := validateGeometry(cfg.Width, cfg.Height); err != nil {
-		return Frame{}, err
+		return Frame{}, captureError(CaptureCodeNonImage, err)
 	}
 	return Frame{Encoding: JPEG, Width: cfg.Width, Height: cfg.Height, Bytes: append([]byte(nil), b...), Time: time.Now()}, nil
 }

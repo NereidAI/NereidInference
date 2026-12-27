@@ -1,0 +1,35 @@
+# Copyright (C) 2026 NereidAI
+# SPDX-License-Identifier: Apache-2.0
+
+name: nereid-inference-capture
+manufacturer: NereidAI
+model: InferenceCapture
+labels:
+  - nereid
+  - inference
+  - capture
+description: Model-independent still capture job emitting FrameJPEG and bounded capture metadata
+deviceResources:
+  - name: FrameJPEG
+    description: Still JPEG captured once per Trigger write
+    properties:
+      valueType: Binary
+      readWrite: "R"
+      mediaType: image/jpeg
+  - name: CaptureMetadataJSON
+    description: Bounded JSON metadata for the captured frame (content_type, size_bytes, sha256, captured_at, identifiers, correlation)
+    properties:
+      valueType: String
+      readWrite: "R"
+  - {name: InferLatencyMs, description: Last capture round-trip time in milliseconds, properties: {valueType: Float64, readWrite: "R"}}
+  - {name: State, description: Pipeline state (APPLIED/DEGRADED/FAILED), properties: {valueType: String, readWrite: "R"}}
+  - {name: LastError, description: Most recent transport-safe failure reason, properties: {valueType: String, readWrite: "R"}}
+  - {name: SuccessTotal, description: Cumulative successful captures, properties: {valueType: Int64, readWrite: "R"}}
+  - {name: ErrorTotal, description: Cumulative failed capture attempts, properties: {valueType: Int64, readWrite: "R"}}
+  - {name: P50Ms, description: Median recent capture latency, properties: {valueType: Float64, readWrite: "R"}}
+  - {name: P95Ms, description: 95th percentile recent capture latency, properties: {valueType: Float64, readWrite: "R"}}
+  - name: Trigger
+    description: Write to capture one still image; optional JSON payload with sensor_id, resolution, format, artifact_alias and correlation
+    properties:
+      valueType: String
+      readWrite: "W"

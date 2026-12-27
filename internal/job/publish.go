@@ -15,7 +15,7 @@ import (
 // model decoder; they never count as business content for nonempty filtering.
 var housekeepingReadings = map[string]struct{}{
 	"InferLatencyMs": {},
-	"FrameJPEG":      {},
+	FrameJPEGReading: {},
 }
 
 // filterForPublish applies the binding-level telemetry policy: PublishMode
@@ -25,7 +25,7 @@ func (j *Job) filterForPublish(readings []decode.Reading) []decode.Reading {
 	if j.cfg.PublishMode == PublishNone {
 		return nil
 	}
-	if j.cfg.PublishMode == PublishNonEmpty && !hasBusinessContent(readings) {
+	if j.cfg.PublishMode == PublishNonEmpty && !hasBusinessContent(readings, j.cfg.CaptureOnly) {
 		return nil
 	}
 	if len(j.cfg.PublishReadings) == 0 {
@@ -47,10 +47,17 @@ func (j *Job) filterForPublish(readings []decode.Reading) []decode.Reading {
 // hasBusinessContent reports whether at least one decoder-produced reading
 // carries substantive content. Empty structured payloads ("[]", "{}"), blank
 // strings and zero *Count readings describe a frame the model found nothing
-// on; scalar regressions and non-empty JSON always count as content.
-func hasBusinessContent(readings []decode.Reading) bool {
+// on; scalar regressions and non-empty JSON always count as content. In
+// capture-only jobs a non-empty binary FrameJPEG is the business result even
+// though it remains housekeeping for inference EmitFrame filtering.
+func hasBusinessContent(readings []decode.Reading, captureOnly bool) bool {
 	for _, reading := range readings {
 		if _, ok := housekeepingReadings[reading.Name]; ok {
+			if captureOnly && reading.Name == FrameJPEGReading {
+				if b, ok := reading.Value.([]byte); ok && len(b) > 0 {
+					return true
+				}
+			}
 			continue
 		}
 		if !isEmptyBusinessReading(reading) {
